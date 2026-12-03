@@ -12,7 +12,7 @@ def get_rank_places(base_ym, area_cd, signgu_cd):
     params = {
         "serviceKey": TOUR_RANK_API_KEY,
         "pageNo": 1,
-        "numOfRows": 50,
+        "numOfRows": 100,
         "MobileOS": "ETC",
         "MobileApp": "AITravel",
         "baseYm": base_ym,

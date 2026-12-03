@@ -8,9 +8,12 @@ import os
 from dotenv import load_dotenv
 from backend.naver_directions import get_car_route
 load_dotenv()
-from typing import List
-
+from typing import List, Optional
+from pydantic import BaseModel, Field
+from backend.place_search_api import search_places
 ODSAY_API_KEY = os.getenv("ODSAY_API_KEY")
+from backend.geocoding_api import geocode_address
+from fastapi import HTTPException
 
 app = FastAPI()
 app.add_middleware(
@@ -33,58 +36,81 @@ class TripRequest(BaseModel): #프론트 스키마
     startTime: str = ""
     endTime: str = ""
 
-class Location(BaseModel): #ai장소 스키마
+# AI 장소 스키마
+class Location(BaseModel):
     id: int
     name: str
     latitude: float
     longitude: float
     style: str
-    address: str | None = None
-    rank: int | None = 999
+    address: Optional[str] = None
+    rank: Optional[int] = 999
+
+    related_rank: Optional[int] = Field(
+        default=None,
+        ge=1,
+        le=50,
+        description="연관 관광지 API에서 현재 기준 장소를 바탕으로 받은 순위",
+    )
 
 
-class ItineraryRequest(BaseModel): #ai요청 스키마
+# AI 여행 선호 조건 스키마
+class ItineraryPreferences(BaseModel):
+    styles: List[str] = Field(default_factory=list)
+    transport: str = "TRANSIT"
+
+
+# AI 요청 스키마
+class ItineraryRequest(BaseModel):
     destination: str
     startDate: str
     endDate: str
     startTime: str = "09:00"
     endTime: str = "21:00"
 
-    styles: list[str]
-    disliked: str = ""
-    transport: str
+    styles: List[str] = Field(default_factory=list)
+    disliked: Optional[str] = ""
+    transport: str = "TRANSIT"
+    people: int = 1
+    budget: int = 0
+    startPlace: Optional[str] = ""
+    endPlace: Optional[str] = ""
 
-    startPlace: str = ""
-    endPlace: str = ""
+    startLocation: Location = Field(
+        description="필수 출발 위치의 좌표 정보",
+    )
 
-    startLocation: Location | None = None
-    locations: list[Location]
+    locations: List[Location] = Field(
+        default_factory=list,
+        description="백엔드가 수집해 전달한 일정 후보 장소 목록",
+    )
 
-    # 4. ai일정 타임라인 항목 스키마
+
+# AI 일정 타임라인 항목 스키마
 class ScheduleItem(BaseModel):
     location: Location
-    arrival_time: str  # "HH:MM"
-    departure_time: str  # "HH:MM"
+    arrival_time: str
+    departure_time: str
     stay_duration_minutes: int
     wait_time_minutes: int
     travel_time_from_prev_minutes: int
     estimated_rating: float
 
 
-# 5. ai일자별 스케줄 스키마
+# AI 일자별 스케줄 스키마
 class DaySchedule(BaseModel):
     day: int
     date: str
     schedule: List[ScheduleItem]
 
 
-# 6. ai응답(Response) 스키마
+# AI 응답 스키마
 class ItineraryResponse(BaseModel):
     days: List[DaySchedule]
     total_locations: int
     total_travel_time_minutes: int
 
-def convert_to_locations(places, style): #ai장소 스키마에 맞게 변환
+def convert_to_locations(places, style):
     locations = []
 
     for index, place in enumerate(places, start=1):
@@ -98,10 +124,13 @@ def convert_to_locations(places, style): #ai장소 스키마에 맞게 변환
             longitude=float(place["longitude"]),
             style=style,
             address=place.get("address"),
-            rank=999
+            rank=999,
+            related_rank=place.get("related_rank")
         )
 
         locations.append(location)
+
+    return locations
 
     return locations
 
@@ -121,6 +150,37 @@ def prepare_ai_locations(trip: TripRequest):
 
     return all_locations
 
+def prepare_start_location(trip: TripRequest):
+    query = trip.startPlace.strip()
+
+    if not query:
+        raise HTTPException(
+            status_code=400,
+            detail="출발지를 입력해주세요."
+        )
+
+    results = geocode_address(query)
+
+    if not results:
+        results = search_places(query)
+
+    if not results:
+        raise HTTPException(
+            status_code=404,
+            detail="출발지를 찾을 수 없습니다."
+        )
+
+    place = results[0]
+
+    return Location(
+        id=0,
+        name=place.get("name", query),
+        latitude=place["latitude"],
+        longitude=place["longitude"],
+        style="출발지",
+        address=place.get("address"),
+        rank=999
+    )
 def prepare_ai_request(trip: TripRequest): #ai로 전송할 데이터
     locations = prepare_ai_locations(trip)
 
@@ -136,7 +196,7 @@ def prepare_ai_request(trip: TripRequest): #ai로 전송할 데이터
         transport=trip.transport,
         startPlace=trip.startPlace,
         endPlace=trip.endPlace,
-        startLocation=None,
+        startLocation=prepare_start_location(trip),
         locations=locations
     )
 
@@ -144,7 +204,7 @@ def prepare_ai_request(trip: TripRequest): #ai로 전송할 데이터
 def test_ai_request(trip: TripRequest):
     return prepare_ai_request(trip)
 
-@app.post("/trips")
+@app.post("/trips") #프론트 fastapi
 def create_trip(trip: TripRequest):
     return {
         "destination": trip.destination,
@@ -317,3 +377,14 @@ def tour_proxy(endpoint: str, request: Request):
             status_code=502,
             detail="Tourism API request failed"
         )
+
+@app.get("/places/search")
+def place_search(query: str):
+    return search_places(query)
+
+@app.get("/geocoding")
+def geocoding(query: str):
+    return geocode_address(query)
+@app.post("/test-ai-request")
+def test_ai_request(trip: TripRequest):
+    return prepare_ai_request(trip)
