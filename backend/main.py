@@ -1,6 +1,5 @@
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI
-from pydantic import BaseModel
 from backend.tour_api import get_places, get_region_codes
 from backend.odsay_api import get_transit_route
 from backend.tour_rank_api import get_rank_places
@@ -9,11 +8,17 @@ from dotenv import load_dotenv
 from backend.naver_directions import get_car_route
 load_dotenv()
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from backend.place_search_api import search_places
 ODSAY_API_KEY = os.getenv("ODSAY_API_KEY")
 from backend.geocoding_api import geocode_address
 from fastapi import HTTPException
+from backend.tour_rank_api import (
+    get_all_rank_places,
+    calculate_related_ranks,
+    match_related_ranks
+)
+from backend.ai_api import optimize_itinerary
 
 app = FastAPI()
 app.add_middleware(
@@ -110,6 +115,53 @@ class ItineraryResponse(BaseModel):
     total_locations: int
     total_travel_time_minutes: int
 
+class FixedVisit(BaseModel):
+    day: int = Field(ge=1)
+    location: Location
+    arrival_time: str = Field(description="HH:MM")
+    departure_time: Optional[str] = Field(
+        default=None,
+        description="HH:MM; omitted to use the estimated visit duration"
+    )
+    allow_repeat: bool = Field(
+        default=False,
+        alias="allowRepeat",
+        description="사용자가 같은 장소의 반복 방문을 명시적으로 원하는 경우 true"
+    )
+
+
+class ItineraryRevisionRequest(BaseModel):
+    itinerary_request: ItineraryRequest = Field(
+        alias="itineraryRequest"
+    )
+    current_itinerary: ItineraryResponse = Field(
+        alias="currentItinerary"
+    )
+    regenerate_from_day: int = Field(
+        ge=1,
+        alias="regenerateFromDay"
+    )
+    regenerate_scope: str = Field(
+        default="DAY",
+        alias="regenerateScope",
+        description="DAY: 지정한 하루만, FROM_TIME: 지정 시간 이후 전 일정, TRIP: 전체 일정"
+    )
+    regenerate_from_time: Optional[str] = Field(
+        default=None,
+        alias="regenerateFromTime",
+        description="HH:MM; preserve earlier visits on this day"
+    )
+    fixed_visits: List[FixedVisit] = Field(
+        default_factory=list,
+        alias="fixedVisits"
+    )
+    excluded_location_ids: List[int] = Field(
+        default_factory=list,
+        alias="excludedLocationIds"
+    )
+
+    model_config = ConfigDict(populate_by_name=True)
+
 def convert_to_locations(places, style):
     locations = []
 
@@ -193,7 +245,11 @@ def prepare_ai_request(trip: TripRequest): #ai로 전송할 데이터
         endTime=trip.endTime or "21:00",
         styles=trip.styles,
         disliked=trip.disliked,
-        transport=trip.transport,
+        transport={
+     "자동차": "DRIVING",
+     "대중교통": "TRANSIT",
+     "도보": "WALK"
+        }.get(trip.transport, trip.transport),
         startPlace=trip.startPlace,
         endPlace=trip.endPlace,
         startLocation=prepare_start_location(trip),
@@ -206,6 +262,12 @@ def test_ai_request(trip: TripRequest):
 
 @app.post("/trips") #프론트 fastapi
 def create_trip(trip: TripRequest):
+
+    ai_request = prepare_ai_request(trip)
+    result = optimize_itinerary(
+        ai_request.model_dump(mode="json")
+    )
+
     return {
         "destination": trip.destination,
         "startDate": trip.startDate,
@@ -216,7 +278,8 @@ def create_trip(trip: TripRequest):
         "startPlace": trip.startPlace,
         "endPlace": trip.endPlace,
         "startTime": trip.startTime,
-        "endTime": trip.endTime
+        "endTime": trip.endTime,
+        "itinerary": result
     }
     
 @app.get("/")
@@ -388,3 +451,24 @@ def geocoding(query: str):
 @app.post("/test-ai-request")
 def test_ai_request(trip: TripRequest):
     return prepare_ai_request(trip)
+@app.get("/test-related-rank")
+def test_related_rank():
+    places = [{"name": "해운대해수욕장"}]
+
+    items = get_all_rank_places(
+        "202609", "26", "26350"
+    )
+
+    rank_stats = calculate_related_ranks(items)
+
+    return match_related_ranks(places, rank_stats)
+    
+@app.post("/test-ai-optimize")
+def test_ai_optimize(trip: TripRequest):
+    ai_request = prepare_ai_request(trip)
+
+    result = optimize_itinerary(
+        ai_request.model_dump(mode="json")
+    )
+
+    return result
