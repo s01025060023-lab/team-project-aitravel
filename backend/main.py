@@ -18,7 +18,8 @@ from backend.tour_rank_api import (
     calculate_related_ranks,
     match_related_ranks
 )
-from backend.ai_api import optimize_itinerary
+from backend.ai_api import optimize_itinerary, revise_itinerary
+from backend.tour_rank_api import apply_related_ranks
 
 app = FastAPI()
 app.add_middleware(
@@ -91,6 +92,30 @@ class ItineraryRequest(BaseModel):
     )
 
 
+class RouteSegment(BaseModel):
+    transport_mode: str
+    line_name: Optional[str] = None
+    start_name: Optional[str] = None
+    end_name: Optional[str] = None
+    duration_minutes: int = 0
+    distance_meters: Optional[float] = None
+    station_count: Optional[int] = None
+    direction: Optional[str] = None
+    instruction: Optional[str] = None
+    start_latitude: Optional[float] = None
+    start_longitude: Optional[float] = None
+    end_latitude: Optional[float] = None
+    end_longitude: Optional[float] = None
+
+
+class TravelRouteInfo(BaseModel):
+    transport_mode: str
+    duration_minutes: int
+    distance_meters: Optional[float] = None
+    transfer_count: Optional[int] = None
+    route_source: str
+    segments: List[RouteSegment] = Field(default_factory=list)
+
 # AI 일정 타임라인 항목 스키마
 class ScheduleItem(BaseModel):
     location: Location
@@ -100,6 +125,10 @@ class ScheduleItem(BaseModel):
     wait_time_minutes: int
     travel_time_from_prev_minutes: int
     estimated_rating: float
+    route_from_prev: Optional[TravelRouteInfo] = Field(
+        default=None,
+        description="이전 장소에서 현재 장소까지의 선택된 경로 상세. 하루 첫 장소는 출발지 기준",
+    )
 
 
 # AI 일자별 스케줄 스키마
@@ -184,14 +213,17 @@ def convert_to_locations(places, style):
 
     return locations
 
-    return locations
-
 def prepare_ai_locations(trip: TripRequest):
     all_locations = []
     next_id = 1
+    rank_cache = {}
 
     for style in trip.styles:
         places = get_places(trip.destination, style)
+
+        places = apply_related_ranks(
+            places, "202609", rank_cache
+        )
 
         converted = convert_to_locations(places, style)
 
@@ -401,7 +433,7 @@ from fastapi import Request, HTTPException
 def tour_proxy(endpoint: str, request: Request):
 
     # 허용된 관광공사 API만 중계
-    allowed = {"ldongCode2", "areaBasedList2"}
+    allowed = {"ldongCode2", "areaBasedList2", "areaBasedList1"}
 
     if endpoint not in allowed:
         raise HTTPException(status_code=404)
@@ -417,11 +449,15 @@ def tour_proxy(endpoint: str, request: Request):
     if not hmac.compare_digest(received_token, expected_token):
         raise HTTPException(status_code=403)
 
-    # 관광공사 API 호출
-    url = f"https://apis.data.go.kr/B551011/KorService2/{endpoint}"
-
+   # 관광공사 API 호출
     params = dict(request.query_params)
-    params["serviceKey"] = os.getenv("TOUR_API_KEY")
+
+    if endpoint == "areaBasedList1":
+     url = f"https://apis.data.go.kr/B551011/TarRlteTarService1/{endpoint}"
+     params["serviceKey"] = os.getenv("TOUR_RANK_API_KEY")
+    else:
+        url = f"https://apis.data.go.kr/B551011/KorService2/{endpoint}"
+        params["serviceKey"] = os.getenv("TOUR_API_KEY")
 
     if not params["serviceKey"]:
         raise HTTPException(status_code=503, detail="API key not configured")
@@ -469,6 +505,14 @@ def test_ai_optimize(trip: TripRequest):
 
     result = optimize_itinerary(
         ai_request.model_dump(mode="json")
+    )
+
+    return result
+
+@app.post("/trips/revise")
+def revise_trip(request: ItineraryRevisionRequest):
+    result = revise_itinerary(
+        request.model_dump(mode="json", by_alias=True)
     )
 
     return result

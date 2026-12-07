@@ -1,10 +1,12 @@
 import os
 import requests
 from dotenv import load_dotenv
-
+from backend.tour_api import get_region_codes, get_sigungu_codes
 load_dotenv()
+import re
 
 TOUR_RANK_API_KEY = os.getenv("TOUR_RANK_API_KEY")
+TOUR_PROXY_URL = os.getenv("TOUR_PROXY_URL")
 
 
 def get_rank_places(base_ym, area_cd, signgu_cd, page_no=1):
@@ -22,11 +24,23 @@ def get_rank_places(base_ym, area_cd, signgu_cd, page_no=1):
         "_type": "json"
     }
 
-    response = requests.get(url, params=params, timeout=15)
+    if TOUR_PROXY_URL:
+        params.pop("serviceKey", None)
+
+        response = requests.get(
+            f"{TOUR_PROXY_URL}/tour-proxy/areaBasedList1",
+            params=params,
+            headers={
+                "X-Proxy-Token": os.getenv("TOUR_PROXY_TOKEN", "")
+            },
+            timeout=30
+        )
+    else:
+        response = requests.get(url, params=params, timeout=15)
+
     response.raise_for_status()
 
     return response.json()
-
 
 def get_all_rank_places(base_ym, area_cd, signgu_cd):
     all_items = []
@@ -93,7 +107,11 @@ def calculate_related_ranks(items):
 
 
 def normalize_name(name):
-    return "".join(name.split()).lower()
+    name = name.lower()
+    name = re.sub(r"\([^)]*\)", "", name)
+    name = re.sub(r"\[[^\]]*\]", "", name)
+    name = name.replace("sea life", "씨라이프")
+    return "".join(name.split())
 
 
 def match_related_ranks(places, rank_stats):
@@ -141,3 +159,62 @@ def get_rank_area_code(region_name):
             return code
 
     return None
+
+def get_rank_codes_from_address(address):
+    if not address:
+        return None, None
+
+    parts = address.split()
+
+    if len(parts) < 2:
+        return None, None
+
+    area_cd = get_rank_area_code(parts[0])
+
+    if not area_cd:
+        return None, None
+
+    region_data = get_region_codes()
+    regions = region_data["response"]["body"]["items"]["item"]
+
+    for region in regions:
+        if get_rank_area_code(region["name"]) != area_cd:
+            continue
+
+        data = get_sigungu_codes(region["code"])
+        districts = data["response"]["body"]["items"]["item"]
+
+        for district in districts:
+            if district["name"] == parts[1]:
+                code = str(district["code"])
+
+                if len(code) == 3:
+                    return area_cd, area_cd + code
+
+                if len(code) == 5:
+                    return area_cd, code
+
+    return area_cd, None
+
+def apply_related_ranks(places, base_ym, rank_cache):
+    for place in places:
+        area_cd, signgu_cd = get_rank_codes_from_address(
+            place.get("address")
+        )
+
+        place["related_rank"] = None
+
+        if not area_cd or not signgu_cd:
+            continue
+
+        key = (area_cd, signgu_cd)
+
+        if key not in rank_cache:
+            items = get_all_rank_places(
+                base_ym, area_cd, signgu_cd
+            )
+            rank_cache[key] = calculate_related_ranks(items)
+
+        match_related_ranks([place], rank_cache[key])
+
+    return places

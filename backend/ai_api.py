@@ -27,3 +27,21 @@ def optimize_itinerary(data):
     response.raise_for_status()
 
     return response.json()
+
+def revise_itinerary(data):
+    url = f"{AI_SERVER_URL}/api/v1/revise-itinerary"
+
+    headers = {
+        "Authorization": f"Bearer {AI_SERVICE_API_KEY}"
+    }
+
+    response = requests.post(
+        url,
+        json=data,
+        headers=headers,
+        timeout=120
+    )
+
+    response.raise_for_status()
+
+    return response.json()
