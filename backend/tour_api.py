@@ -45,7 +45,7 @@ def get_places(destination, style):
 
     params = {
         "serviceKey": api_key,
-        "numOfRows": 10,
+        "numOfRows": 30,
         "pageNo": 1,
         "MobileOS": "ETC",
         "MobileApp": "AITravel",
@@ -126,6 +126,84 @@ def get_places(destination, style):
         }
 
         places.append(cleaned_place)
+
+    return places
+
+def get_nearby_places(latitude, longitude, style):
+    style_filter = get_style_filter(style)
+
+    if style_filter is None:
+        return []
+
+    url = "https://apis.data.go.kr/B551011/KorService2/locationBasedList2"
+
+    params = {
+        "serviceKey": api_key,
+        "numOfRows": 10,
+        "pageNo": 1,
+        "MobileOS": "ETC",
+        "MobileApp": "AITravel",
+        "_type": "json",
+        "arrange": "E",
+        "mapX": longitude,
+        "mapY": latitude,
+        "radius": 5000,
+        "contentTypeId": style_filter["content_type"]
+    }
+
+    if "cat1" in style_filter:
+        params["cat1"] = style_filter["cat1"]
+
+    cat2_filter = style_filter.get("cat2")
+
+    if isinstance(cat2_filter, list):
+        cat2_codes = cat2_filter
+    else:
+        cat2_codes = [cat2_filter]
+
+    places = []
+    seen = set()
+
+    for cat2 in cat2_codes:
+        request_params = params.copy()
+
+        if cat2:
+            request_params["cat2"] = cat2
+
+        response = tour_api_get(url, request_params)
+        data = response.json()
+
+        items = (
+            data.get("response", {})
+                .get("body", {})
+                .get("items", {})
+        )
+
+        if isinstance(items, dict):
+            items = items.get("item", [])
+
+        if isinstance(items, dict):
+            items = [items]
+
+        if not isinstance(items, list):
+            continue
+
+        for place in items:
+            place_id = place.get("contentid")
+
+            if place_id and place_id in seen:
+                continue
+
+            if place_id:
+                seen.add(place_id)
+
+            places.append({
+                "name": place.get("title"),
+                "address": place.get("addr1"),
+                "latitude": place.get("mapy"),
+                "longitude": place.get("mapx"),
+                "image": place.get("firstimage")
+            })
 
     return places
 

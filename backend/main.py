@@ -1,6 +1,6 @@
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI
-from backend.tour_api import get_places, get_region_codes
+from backend.tour_api import get_places, get_region_codes, get_nearby_places
 from backend.odsay_api import get_transit_route
 from backend.tour_rank_api import get_rank_places
 import os
@@ -234,6 +234,61 @@ def prepare_ai_locations(trip: TripRequest):
 
     return all_locations
 
+def expand_revision_locations(request: ItineraryRevisionRequest):
+    trip = request.itinerary_request
+    locations = trip.locations
+
+    def location_key(location):
+        return (
+            location.name.strip(),
+            round(location.latitude, 5),
+            round(location.longitude, 5)
+        )
+
+    seen = {location_key(loc) for loc in locations}
+
+    next_id = max(
+        [0]
+        + [loc.id for loc in locations]
+        + [visit.location.id for visit in request.fixed_visits]
+        + request.excluded_location_ids
+    ) + 1
+
+    for visit in request.fixed_visits:
+        added = visit.location
+        key = location_key(added)
+
+        # 기존 후보에 있는 장소라면 재검색하지 않음
+        if key in seen:
+            continue
+
+        locations.append(added)
+        seen.add(key)
+
+        # 추가한 장소 주변의 후보 검색
+        for style in trip.styles:
+            places = get_nearby_places(
+                added.latitude,
+                added.longitude,
+                style
+            )
+
+            converted = convert_to_locations(places, style)
+
+            for location in converted:
+                key = location_key(location)
+
+                if key in seen:
+                    continue
+
+                location.id = next_id
+                next_id += 1
+
+                locations.append(location)
+                seen.add(key)
+
+    return request
+
 def prepare_start_location(trip: TripRequest):
     query = trip.startPlace.strip()
 
@@ -433,7 +488,7 @@ from fastapi import Request, HTTPException
 def tour_proxy(endpoint: str, request: Request):
 
     # 허용된 관광공사 API만 중계
-    allowed = {"ldongCode2", "areaBasedList2", "areaBasedList1"}
+    allowed = {"ldongCode2", "areaBasedList2", "areaBasedList1", "locationBasedList2"}
 
     if endpoint not in allowed:
         raise HTTPException(status_code=404)
@@ -516,6 +571,13 @@ def test_ai_optimize(trip: TripRequest):
 
 @app.post("/trips/revise")
 def revise_trip(request: ItineraryRevisionRequest):
+
+    print("기존 후보 개수:", len(request.itinerary_request.locations))
+
+    request = expand_revision_locations(request)
+
+    print("추가 후 후보 개수:", len(request.itinerary_request.locations))
+
     result = revise_itinerary(
         request.model_dump(mode="json", by_alias=True)
     )
