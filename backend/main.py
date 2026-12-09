@@ -449,12 +449,12 @@ def tour_proxy(endpoint: str, request: Request):
     if not hmac.compare_digest(received_token, expected_token):
         raise HTTPException(status_code=403)
 
-   # 관광공사 API 호출
+    # 관광공사 API 호출
     params = dict(request.query_params)
 
     if endpoint == "areaBasedList1":
-     url = f"https://apis.data.go.kr/B551011/TarRlteTarService1/{endpoint}"
-     params["serviceKey"] = os.getenv("TOUR_RANK_API_KEY")
+        url = f"https://apis.data.go.kr/B551011/TarRlteTarService1/{endpoint}"
+        params["serviceKey"] = os.getenv("TOUR_RANK_API_KEY")
     else:
         url = f"https://apis.data.go.kr/B551011/KorService2/{endpoint}"
         params["serviceKey"] = os.getenv("TOUR_API_KEY")
@@ -466,12 +466,17 @@ def tour_proxy(endpoint: str, request: Request):
         response = requests.get(
             url,
             params=params,
-            timeout=15
+            timeout=25
         )
         response.raise_for_status()
         return response.json()
 
-    except requests.RequestException:
+    except requests.RequestException as e:
+        print("관광공사 API 오류 유형:", type(e).__name__)
+
+        if e.response is not None:
+            print("응답 상태 코드:", e.response.status_code)
+
         raise HTTPException(
             status_code=502,
             detail="Tourism API request failed"
