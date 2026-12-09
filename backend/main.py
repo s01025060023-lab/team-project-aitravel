@@ -157,6 +157,10 @@ class FixedVisit(BaseModel):
         alias="allowRepeat",
         description="사용자가 같은 장소의 반복 방문을 명시적으로 원하는 경우 true"
     )
+    nearby_candidates: List[Location] = Field(
+        default_factory=list,
+        alias="nearbyCandidates",
+    )
 
 
 class ItineraryRevisionRequest(BaseModel):
@@ -262,8 +266,10 @@ def expand_revision_locations(request: ItineraryRevisionRequest):
         if key in seen:
             continue
 
-        locations.append(added)
-        seen.add(key)
+        # 추가한 장소별 주변 후보 중복 방지
+        nearby_seen = seen.copy()
+        nearby_seen.add(key)
+        visit.nearby_candidates = []
 
         # 추가한 장소 주변의 후보 검색
         for style in trip.styles:
@@ -278,14 +284,14 @@ def expand_revision_locations(request: ItineraryRevisionRequest):
             for location in converted:
                 key = location_key(location)
 
-                if key in seen:
+                if key in nearby_seen:
                     continue
 
                 location.id = next_id
                 next_id += 1
 
-                locations.append(location)
-                seen.add(key)
+                visit.nearby_candidates.append(location)
+                nearby_seen.add(key)
 
     return request
 
@@ -531,7 +537,7 @@ def tour_proxy(endpoint: str, request: Request):
 
         if e.response is not None:
             print("응답 상태 코드:", e.response.status_code)
-
+            print("응답 내용:", e.response.text)
         raise HTTPException(
             status_code=502,
             detail="Tourism API request failed"
