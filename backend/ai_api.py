@@ -42,6 +42,10 @@ def revise_itinerary(data):
         timeout=120
     )
 
+    if not response.ok:
+        print("AI 응답 코드:", response.status_code)
+        print("AI 오류 내용:", response.text)
+
     response.raise_for_status()
 
     return response.json()
