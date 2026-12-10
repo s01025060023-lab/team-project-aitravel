@@ -27,6 +27,9 @@ def tour_api_get(url, params):
             timeout=15
         )
 
+    if response.status_code == 429:
+        print("호출 제한 사유:", response.text, flush=True)
+
     response.raise_for_status()
     return response
 

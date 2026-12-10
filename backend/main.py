@@ -86,6 +86,11 @@ class ItineraryRequest(BaseModel):
         description="필수 출발 위치의 좌표 정보",
     )
 
+    endLocation: Optional[Location] = Field(
+        default=None,
+        description="종료 위치의 좌표 정보",
+    )
+
     locations: List[Location] = Field(
         default_factory=list,
         description="백엔드가 수집해 전달한 일정 후보 장소 목록",
@@ -235,6 +240,12 @@ def prepare_ai_locations(trip: TripRequest):
             location.id = next_id
             next_id += 1
             all_locations.append(location)
+    from collections import Counter
+
+    print("전체 후보 개수:", len(all_locations))
+    print("유형별 후보 개수:", Counter(
+        loc.style for loc in all_locations
+    ))
 
     return all_locations
 
@@ -326,6 +337,36 @@ def prepare_start_location(trip: TripRequest):
         address=place.get("address"),
         rank=999
     )
+
+def prepare_end_location(trip: TripRequest):
+    end_place = (trip.endPlace or "").strip()
+
+    if not end_place:
+        return None
+
+    results = geocode_address(end_place)
+
+    if not results:
+        results = search_places(end_place)
+
+    if not results:
+        raise HTTPException(
+            status_code=404,
+            detail="종료 장소를 찾을 수 없습니다."
+        )
+
+    place = results[0]
+
+    return Location(
+        id=-1,
+        name=place["name"],
+        latitude=float(place["latitude"]),
+        longitude=float(place["longitude"]),
+        style="종료지",
+        address=place.get("address"),
+        rank=999
+    )
+
 def prepare_ai_request(trip: TripRequest): #ai로 전송할 데이터
     locations = prepare_ai_locations(trip)
 
@@ -346,6 +387,7 @@ def prepare_ai_request(trip: TripRequest): #ai로 전송할 데이터
         startPlace=trip.startPlace,
         endPlace=trip.endPlace,
         startLocation=prepare_start_location(trip),
+        endLocation=prepare_end_location(trip),
         locations=locations
     )
 
