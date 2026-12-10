@@ -619,12 +619,15 @@ def test_ai_optimize(trip: TripRequest):
 
 @app.post("/trips/revise")
 def revise_trip(request: ItineraryRevisionRequest):
-
     print("기존 후보 개수:", len(request.itinerary_request.locations))
 
     request = expand_revision_locations(request)
 
     print("추가 후 후보 개수:", len(request.itinerary_request.locations))
+
+    print("startTime:", request.itinerary_request.startTime, flush=True)
+    print("endTime:", request.itinerary_request.endTime, flush=True)
+    print("regenerateFromTime:", request.regenerate_from_time, flush=True)
 
     result = revise_itinerary(
         request.model_dump(mode="json", by_alias=True)
