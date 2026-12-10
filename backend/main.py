@@ -625,12 +625,21 @@ def revise_trip(request: ItineraryRevisionRequest):
 
     print("추가 후 후보 개수:", len(request.itinerary_request.locations))
 
-    print("startTime:", request.itinerary_request.startTime, flush=True)
-    print("endTime:", request.itinerary_request.endTime, flush=True)
-    print("regenerateFromTime:", request.regenerate_from_time, flush=True)
+    payload = request.model_dump(mode="json", by_alias=True)
 
-    result = revise_itinerary(
-        request.model_dump(mode="json", by_alias=True)
-    )
+    print("startTime:", payload["itineraryRequest"]["startTime"], flush=True)
+    print("endTime:", payload["itineraryRequest"]["endTime"], flush=True)
+    print("regenerateFromTime:", payload["regenerateFromTime"], flush=True)
+
+    for visit in payload["fixedVisits"]:
+        candidates = visit.get("nearbyCandidates", [])
+
+        print("고정 장소:", visit["location"]["name"], flush=True)
+        print("주변 후보 개수:", len(candidates), flush=True)
+
+        for candidate in candidates:
+            print("주변 후보:", candidate["name"], flush=True)
+
+    result = revise_itinerary(payload)
 
     return result
